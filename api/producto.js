@@ -24,6 +24,13 @@ function keyOf(p) {
   return null;
 }
 
+// Caché corta del catálogo: el Apps Script tarda segundos en frío y WhatsApp
+// no espera tanto para armar el preview. 120 s basta (el preview solo muestra
+// modelo/talla/precio/foto) y el precio se actualiza solo al vencer.
+let cacheLista = null;
+let cacheListaTs = 0;
+const CACHE_MS = 120 * 1000;
+
 module.exports = async (req, res) => {
   const idParam = req.query && req.query.id ? String(req.query.id) : '';
   const i = parseInt((req.query && req.query.i) || '', 10);
@@ -33,11 +40,25 @@ module.exports = async (req, res) => {
   let imagen = IMG_GENERICA;
   let destino = SITE + '/';
 
-  try {
-    const r = await fetch(API_DATOS);
-    if (r.ok) {
-      const productos = await r.json();
-      const lista = Array.isArray(productos) ? productos : [];
+  let lista = [];
+  const ahora = Date.now();
+  if (cacheLista && ahora - cacheListaTs < CACHE_MS) {
+    lista = cacheLista;
+  } else {
+    try {
+      const r = await fetch(API_DATOS);
+      if (r.ok) {
+        const productos = await r.json();
+        lista = Array.isArray(productos) ? productos : [];
+        cacheLista = lista;
+        cacheListaTs = ahora;
+      }
+    } catch (e) {
+      // Si falla la API, se sirve el preview genérico igual.
+    }
+  }
+
+  {
       let p = null;
       if (idParam) {
         p = lista.find(function (x) { return x && x.id !== undefined && x.id !== null && String(x.id) === idParam; }) || null;
@@ -57,13 +78,10 @@ module.exports = async (req, res) => {
         const k = keyOf(p);
         destino = SITE + '/?producto=' + encodeURIComponent(k !== null ? k : i);
       }
-    }
-  } catch (e) {
-    // Si falla la API, se sirve el preview genÃ©rico igual.
   }
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader('Cache-Control', 'public, max-age=600');
+  res.setHeader('Cache-Control', 'public, s-maxage=120, stale-while-revalidate=300, max-age=60');
   res.send(
     '<!DOCTYPE html><html lang="es"><head>' +
     '<meta charset="utf-8">' +
